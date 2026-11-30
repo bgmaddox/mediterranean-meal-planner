@@ -13,6 +13,7 @@ format_shopping_list_text(sections)
   - Formats the grouped dict into a clean, copyable/printable string
 """
 
+import re
 from collections import defaultdict
 from schemas import WeekPlan
 from system_prompt import PANTRY_STAPLES
@@ -67,6 +68,95 @@ def _classify(ingredient_name: str) -> str:
         if any(kw in name_lower for kw in keywords):
             return section
     return _DEFAULT_SECTION
+
+
+# Recipe-card groups: how a cook scans an ingredient list, not how a store is
+# laid out. Separate from _SECTION_RULES because that matcher is a substring
+# match ("black pepper" -> Produce, "peanut butter" matches "pea"); this one
+# matches whole words and checks the phrases that would fool it first.
+RECIPE_GROUP_ORDER = ["Protein", "Produce", "Dairy", "Grains", "Pantry", "Other"]
+
+_RECIPE_GROUP_RULES: list[tuple[str, list[str]]] = [
+    # Phrases that would otherwise be caught by a later, wrong group.
+    ("Produce", [
+        "green bean", "string bean", "snap pea", "snow pea", "cauliflower rice",
+    ]),
+    ("Pantry", [
+        "oil", "vinegar", "sauce", "paste", "broth", "stock", "coconut milk",
+        "flake", "powder",
+    ]),
+    ("Protein", [
+        "salmon", "cod", "tilapia", "halibut", "flounder", "trout", "tuna",
+        "shrimp", "sardine", "anchovy", "anchovie", "mackerel", "scallop",
+        "mussel", "chicken", "turkey", "beef", "steak", "sirloin", "lamb",
+        "pork", "sausage", "egg", "tofu", "tempeh", "lentil", "chickpea",
+        "bean", "cannellini", "edamame", "meatball",
+    ]),
+    ("Pantry", [
+        "salt", "black pepper", "peppercorn", "honey", "syrup", "sugar", "miso",
+        "sriracha", "tahini", "peanut butter", "nut butter", "almond butter",
+        "masala", "spice", "seasoning", "mustard", "harissa", "pesto", "hummus",
+        "ras el hanout",
+    ]),
+    ("Grains", [
+        "rice", "bulgur", "farro", "barley", "quinoa", "oat", "pasta", "orzo",
+        "couscous", "bread", "pita", "tortilla", "wrap", "flour", "noodle",
+        "breadcrumb", "panko", "freekeh", "spaghetti", "penne", "tortellini",
+        "ravioli", "gnocchi", "baguette", "bun", "lavash", "cornmeal", "polenta",
+    ]),
+    ("Dairy", [
+        "yogurt", "milk", "cheese", "feta", "mozzarella", "parmesan",
+        "ricotta", "cream", "butter", "labneh", "halloumi", "kefir",
+        "gruyère", "gruyere", "pecorino", "tzatziki",
+    ]),
+    ("Pantry", [
+        "dried", "ground", "canned", "jarred", "cumin", "paprika", "turmeric",
+        "cinnamon", "oregano", "bay leaf", "bay leave", "za'atar", "sumac",
+        "caper", "olive", "walnut", "almond", "pistachio", "peanut", "cashew",
+        "pine nut", "pecan", "seed", "sesame", "raisin", "date", "diced tomato",
+        "crushed tomato", "tomato puree", "nutmeg", "cardamom", "chili powder",
+    ]),
+    ("Produce", [
+        "tomato", "pepper", "chile", "chili", "jalapeno", "serrano", "onion",
+        "garlic", "shallot", "scallion", "leek", "ginger", "lemon", "lime",
+        "cucumber", "spinach", "kale", "arugula", "lettuce", "romaine",
+        "cabbage", "coleslaw", "slaw", "broccoli", "broccolini", "cauliflower",
+        "asparagus", "artichoke", "celery", "carrot", "potato", "eggplant",
+        "zucchini", "squash", "avocado", "bok choy", "fennel", "beet", "radish",
+        "corn", "pea", "green", "chard", "parsley", "cilantro", "dill", "mint",
+        "basil", "chive", "thyme", "rosemary", "sage", "herb", "cherry",
+        "cherries", "berry", "berries", "apple", "pear", "grape", "mango",
+        "banana", "pomegranate", "fig", "melon", "strawberry", "strawberries",
+        "sprout", "okra", "lemongrass", "vegetable", "salad",
+    ]),
+]
+
+# Label words that describe how an item is salted, not what it is: "no salt
+# added chickpeas" must not match "salt".
+_SALT_LABELS = re.compile(
+    r"\b(no salt added|low sodium|reduced sodium|unsalted|lightly salted)\b"
+)
+
+
+def recipe_group(ingredient_name: str) -> str:
+    """The recipe-card group for an ingredient (one of RECIPE_GROUP_ORDER)."""
+    name = _SALT_LABELS.sub(" ", ingredient_name.lower().replace("-", " "))
+    for group, words in _RECIPE_GROUP_RULES:
+        for w in words:
+            if re.search(rf"\b{re.escape(w)}(e?s)?\b", name):
+                return group
+    return "Other"
+
+
+def group_ingredients(ingredients: list) -> list[tuple[str, list]]:
+    """Ingredients split into recipe-card groups, in RECIPE_GROUP_ORDER.
+
+    Order inside a group is the recipe's own; empty groups are left out.
+    """
+    groups: dict[str, list] = defaultdict(list)
+    for ing in ingredients:
+        groups[recipe_group(ing.get("name", ""))].append(ing)
+    return [(g, groups[g]) for g in RECIPE_GROUP_ORDER if groups.get(g)]
 
 
 class ShoppingItem:

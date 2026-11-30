@@ -20,6 +20,7 @@ from pathlib import Path
 import weasyprint
 
 from schemas import WeekPlan
+import shopping
 from shopping import ShoppingItem
 
 _PROJECT_ROOT = Path(__file__).parent
@@ -256,6 +257,19 @@ body {
 .pr-ingredients li:last-child { border-bottom: none; }
 .pr-ingredients li::before { content: "·"; color: #C56A3D; flex-shrink: 0; }
 .pr-ing__pantry { color: #9aa1ab; font-size: 8.5pt; }
+/* Group sub-labels inside the list: small and borderless so they cost little height */
+.pr-ingredients li.pr-ing-group {
+  font-size: 6.5pt;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: #C56A3D;
+  padding: 3pt 0 0;
+  border-bottom: none;
+  break-after: avoid;
+}
+.pr-ingredients li.pr-ing-group:first-child { padding-top: 0; }
+.pr-ingredients li.pr-ing-group::before { content: none; }
 
 /* ── Instruction steps ───────────────────────────────────────────────────── */
 .pr-steps { list-style: none; counter-reset: steps; }
@@ -681,6 +695,25 @@ def _cover_extras(dinners: list, lunches: list, prep: list,
     )
 
 
+def _ingredient_list(ingredients: list) -> str:
+    """The ingredient list, split into small labelled groups (Protein, Produce...).
+
+    Labels are kept quiet and tight so a recipe that fit one page still does.
+    A recipe whose ingredients all fall in one group gets no label.
+    """
+    groups = shopping.group_ingredients(ingredients)
+    out = ""
+    for group, items in groups:
+        if len(groups) > 1:
+            out += f'<li class="pr-ing-group">{_e(group)}</li>'
+        for ing in items:
+            qty_str = f"{ing.get('quantity', '')} {ing.get('unit', '')}".strip()
+            pantry_html = (' <span class="pr-ing__pantry">(pantry)</span>'
+                           if ing.get("pantry_staple") else "")
+            out += f"<li><span>{_e(qty_str)} {_e(ing.get('name', ''))}{pantry_html}</span></li>"
+    return out
+
+
 def _dinner(d: dict, n: int = 0, total: int = 0) -> str:
     name    = d.get("name", "Untitled")
     cook    = d.get("cook_time_minutes")
@@ -707,17 +740,7 @@ def _dinner(d: dict, n: int = 0, total: int = 0) -> str:
         tags_html = f'<div class="pr-tags">{tags}</div>'
 
     # ingredients
-    ing_items = ""
-    for ing in ingredients:
-        qty  = ing.get("quantity", "")
-        unit = ing.get("unit", "")
-        ing_name = ing.get("name", "")
-        pantry = ing.get("pantry_staple", False)
-        qty_str = f"{qty} {unit}".strip()
-        pantry_html = ' <span class="pr-ing__pantry">(pantry)</span>' if pantry else ""
-        ing_items += (
-            f"<li><span>{_e(qty_str)} {_e(ing_name)}{pantry_html}</span></li>"
-        )
+    ing_items = _ingredient_list(ingredients)
     ing_html = f'<div class="pr-label">Ingredients</div><ul class="pr-ingredients">{ing_items}</ul>'
 
     # instructions
@@ -808,14 +831,7 @@ def _lunch(l: dict) -> str:
         tags = "".join(f'<span class="pr-tag">{_e(t)}</span>' for t in highlights)
         tags_html = f'<div class="pr-tags">{tags}</div>'
 
-    ing_items = ""
-    for ing in ingredients:
-        qty  = ing.get("quantity", "")
-        unit = ing.get("unit", "")
-        qty_str = f"{qty} {unit}".strip()
-        pantry = ing.get("pantry_staple", False)
-        pantry_html = ' <span class="pr-ing__pantry">(pantry)</span>' if pantry else ""
-        ing_items += f"<li><span>{_e(qty_str)} {_e(ing.get('name',''))}{pantry_html}</span></li>"
+    ing_items = _ingredient_list(ingredients)
     ing_html = f'<div class="pr-label">Ingredients</div><ul class="pr-ingredients">{ing_items}</ul>' if ing_items else ""
 
     servings_html = ""
